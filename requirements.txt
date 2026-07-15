@@ -1,0 +1,7 @@
+# Third-party dependencies for Robomaster Lab 03
+robomaster
+pyyaml
+pandas
+matplotlib
+numpy
+opencv-python

@@ -1,0 +1,21 @@
+# Virtual Environment
+.venv/
+venv/
+ENV/
+
+# Python Cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Jupyter Notebook checkpoints
+.ipynb_checkpoints/
+
+# CSV data files (since raw logs can be large)
+data/raw/**/*.csv
+data/processed/**/*.csv
+
+# Plots
+analysis/plots/*.png
+analysis/plots/*.pdf
