@@ -25,3 +25,14 @@ class ChassisController:
         """Slides the robot to the right by a specified distance in meters."""
         print(f"[Chassis] Sliding right: {distance}m at {speed} m/s")
         return self.chassis.move(x=0, y=distance, z=0, v=speed)
+
+    def turn_right(self, speed, degrees=90):
+        """Turns the robot clockwise (right) by specified degrees."""
+        print(f"[Chassis] Turning right: {degrees} degrees at {speed} deg/s")
+        return self.chassis.move(x=0, y=0, z=-degrees, v=speed)
+
+    def turn_left(self, speed, degrees=90):
+        """Turns the robot counter-clockwise (left) by specified degrees."""
+        print(f"[Chassis] Turning left: {degrees} degrees at {speed} deg/s")
+        return self.chassis.move(x=0, y=0, z=degrees, v=speed)
+
