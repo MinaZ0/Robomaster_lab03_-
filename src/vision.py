@@ -30,6 +30,5 @@ class VisionProcessor:
         if frame is None:
             return None
         
-        # Example processing: Convert to grayscale
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         return gray

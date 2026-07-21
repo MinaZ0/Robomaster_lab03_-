@@ -7,9 +7,11 @@ connection:
 # 2. Robot Physical Parameters
 robot_params:
   chassis:
-    default_speed_x: 0.5       # ความเร็วเดินหน้า-ถอยหลังเริ่มต้น (m/s)
-    default_speed_y: 0.5       # ความเร็วสไลด์ซ้าย-ขวาเริ่มต้น (m/s)
+    default_speed_x: 0.7       # ความเร็วเดินหน้า-ถอยหลังเริ่มต้น (m/s)
+    default_speed_y: 0.7       # ความเร็วสไลด์ซ้าย-ขวาเริ่มต้น (m/s)
     max_speed_x: 1.5           # ขีดจำกัดความเร็วสูงสุดเพื่อความปลอดภัย
+    tile_size: 0.6             # ขนาดของแต่ละไทล์ (เมตร - ปรับตามกระเบื้องจริง)
+    turn_speed_z: 90           # ความเร็วในการหมุนเลี้ยว (deg/s - หมุน 90 องศาใน 1 วินาที)
   gimbal:
     default_pitch_speed: 50    # ความเร็วในการก้ม-เงย (deg/s)
     default_yaw_speed: 100     # ความเร็วในการหมุนซ้าย-ขวา (deg/s)
@@ -21,3 +23,5 @@ paths:
   raw_data_dir: "data/raw"             # ที่เก็บไฟล์ CSV ข้อมูลเซนเซอร์ดิบ
   processed_data_dir: "data/processed" # ที่เก็บไฟล์ที่คลีนแล้ว หรือโมเดล
   output_plots_dir: "analysis/plots"   # โฟลเดอร์เก็บรูปภาพกราฟผลการรันที่วิเคราะห์เสร็จ
+  lab1_csv: "data/raw/lab1_sensor_data.csv"
+  lab2_csv: "data/raw/lab2_latency.csv"

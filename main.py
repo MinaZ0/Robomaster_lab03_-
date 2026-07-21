@@ -1,235 +1,182 @@
-
-import sys
-import os
 import time
 import threading
-
-# Ensure workspace root is in sys.path
-workspace_root = os.path.dirname(os.path.abspath(__file__))
-if workspace_root not in sys.path:
-    sys.path.insert(0, workspace_root)
-
 from robomaster import robot
-
 from src.config_loader import load_settings
+from src.chassis import ChassisController, get_current_pos, get_current_att, get_current_imu, sub_position_handler, sub_attitude_handler, sub_imu_handler
 from src.logger import CSVLogger
 
-TILE_SIZE      = 0.5    # metres per tile
-TILES_PER_SIDE = 2      # robot moves 2 tiles per side
-MOVE_DIST      = TILE_SIZE  # advance one tile at a time
+def run_lab1_api_testing(ep_robot, config):
+    print("\n" + "="*60)
+    print("      LAB ASSIGNMENT 1: API TESTING & SENSOR LOGGING")
+    print("="*60)
+    
+    chassis_ctrl = ChassisController(ep_robot)
+    
+    speed_x = config['robot_params']['chassis'].get('default_speed_x', 0.7)
+    speed_z = config['robot_params']['chassis'].get('turn_speed_z', 90)
+    tile_size = config['robot_params']['chassis'].get('tile_size', 0.6)
+    csv_path = config['paths'].get('lab1_csv', 'data/raw/lab1_sensor_data.csv')
+    
+    logger = CSVLogger(filepath=csv_path)
+    headers = [
+        "timestamp", "time_step", "leg", "action", 
+        "pos_x", "pos_y", "pos_z", 
+        "yaw", "pitch", "roll", 
+        "acc_x", "acc_y", "acc_z", 
+        "gyro_x", "gyro_y", "gyro_z"
+    ]
+    logger.start(headers)
+    
+    chassis_ctrl.start_subscriptions(
+        pos_cb=sub_position_handler,
+        att_cb=sub_attitude_handler,
+        imu_cb=sub_imu_handler,
+        freq=10
+    )
+    time.sleep(0.5)
+    
+    logging_active = True
+    start_time = time.time()
+    current_leg = 0
+    current_action = "INITIALIZING"
+    step_count = 0
+    
+    def log_worker():
+        nonlocal step_count
+        while logging_active:
+            now = time.time()
+            elapsed = round(now - start_time, 3)
+            pos = get_current_pos()
+            att = get_current_att()
+            imu = get_current_imu()
+            
+            row = [
+                round(now, 3), elapsed, current_leg, current_action,
+                round(pos['x'], 3), round(pos['y'], 3), round(pos['z'], 3),
+                round(att['yaw'], 2), round(att['pitch'], 2), round(att['roll'], 2),
+                round(imu['acc_x'], 3), round(imu['acc_y'], 3), round(imu['acc_z'], 3),
+                round(imu['gyro_x'], 3), round(imu['gyro_y'], 3), round(imu['gyro_z'], 3)
+            ]
+            logger.log_row(row)
+            
+            print(f"[LOG t={elapsed:5.2f}s | Step={step_count:03d} | Leg={current_leg}] "
+                  f"Pos:({pos['x']:.2f}, {pos['y']:.2f}, {pos['z']:.2f}) | "
+                  f"Att:(Yaw:{att['yaw']:.1f}°) | "
+                  f"Action: {current_action}")
+            
+            step_count += 1
+            time.sleep(0.1)
+            
+    log_thread = threading.Thread(target=log_worker, daemon=True)
+    log_thread.start()
+    
+    try:
+        for leg in range(1, 5):
+            current_leg = leg
+            print(f"\n--- Starting Leg {leg}/4 ---")
+            
+            # Action A: Move Forward 1 Tile
+            current_action = f"Leg_{leg}_Move_Forward"
+            chassis_ctrl.move_forward(speed=speed_x, distance=tile_size).wait_for_completed()
+            chassis_ctrl.stop()
+            
+            # Action B: Stop for 1 second at tile center
+            current_action = f"Leg_{leg}_Stop_1s"
+            print(f"[Main] Reached tile center {leg}. Pausing for 1 second...")
+            time.sleep(1.0)
+            
+            # Action C: Turn Right 90 Degrees
+            current_action = f"Leg_{leg}_Turn_Right_90"
+            chassis_ctrl.turn_right(speed_z=speed_z, angle=90).wait_for_completed()
+            chassis_ctrl.stop()
+            time.sleep(0.5)
 
-STOP_TIME      = 1.0    # seconds to hold position at each tile centre
-MOVE_SPEED     = 0.5    # m/s forward speed
-TURN_DEG       = -90    # degrees; negative = clockwise = right turn
-TURN_SPEED     = 45     # deg/s rotation speed
-
-SAMPLE_HZ      = 10     # sensor recording frequency (Hz)
-SAMPLE_DT      = 1.0 / SAMPLE_HZ
-
-
-CSV_HEADERS = [
-    "step", "time_s", "phase",
-    "acc_x", "acc_y", "acc_z",
-    "gyro_x", "gyro_y", "gyro_z",
-    "pos_x", "pos_y", "pos_z",
-    "yaw", "pitch", "roll",
-    "latency_ms",
-]
-
-_sensor_lock = threading.Lock()
-_sensor = {
-    "acc_x": 0.0,  "acc_y": 0.0,  "acc_z": 0.0,
-    "gyro_x": 0.0, "gyro_y": 0.0, "gyro_z": 0.0,
-    "pos_x": 0.0,  "pos_y": 0.0,  "pos_z": 0.0,
-    "yaw":   0.0,  "pitch": 0.0,  "roll":  0.0,
-}
-
-_phase_lock   = threading.Lock()
-_current_phase = "idle"
-
-
-def set_phase(label):
-    """Update the phase label that will be stamped on the next CSV rows."""
-    global _current_phase
-    with _phase_lock:
-        _current_phase = label
-    print(f"\n[Phase] ▶ {label}")
-
-
-def _on_imu(imu_info):
-    with _sensor_lock:
-        _sensor["acc_x"]  = imu_info[0]
-        _sensor["acc_y"]  = imu_info[1]
-        _sensor["acc_z"]  = imu_info[2]
-        _sensor["gyro_x"] = imu_info[3]
-        _sensor["gyro_y"] = imu_info[4]
-        _sensor["gyro_z"] = imu_info[5]
-
-
-def _on_position(pos_info):
-    with _sensor_lock:
-        _sensor["pos_x"] = pos_info[0]
-        _sensor["pos_y"] = pos_info[1]
-        _sensor["pos_z"] = pos_info[2]
-
-
-def _on_attitude(att_info):
-    with _sensor_lock:
-        _sensor["yaw"]   = att_info[0]
-        _sensor["pitch"] = att_info[1]
-        _sensor["roll"]  = att_info[2]
-
-
-def _recording_loop(ep_robot, logger, start_time, stop_event):
-    """
-    Runs as a daemon thread.
-    1. Measures round-trip connection latency (Lab 2) using ep_robot.get_version()
-    2. Collects subscribed sensor information (Lab 1)
-    3. Writes step rows to CSV and outputs log stream to the console
-    """
-    step = 0
-    while not stop_event.is_set():
+        current_action = "COMPLETED"
+        print("\n[Lab 1] Square path navigation complete!")
         
-        t_lat_start = time.time()
-        try:
-            ep_robot.get_version()
-            latency_ms = (time.time() - t_lat_start) * 1000.0
-        except Exception:
-            latency_ms = -1.0 
+    finally:
+        logging_active = False
+        log_thread.join(timeout=2.0)
+        chassis_ctrl.stop_subscriptions()
+        logger.close()
+
+
+def run_lab2_connectivity_test(ep_robot, config):
+    print("\n" + "="*60)
+    print("      LAB ASSIGNMENT 2: CONNECTIVITY & LATENCY TEST")
+    print("="*60)
+    
+    csv_path = config['paths'].get('lab2_csv', 'data/raw/lab2_latency.csv')
+    logger = CSVLogger(filepath=csv_path)
+    headers = ["iteration", "timestamp", "operation_type", "latency_ms"]
+    logger.start(headers)
+    
+    latencies = []
+    num_iterations = 50
+    print(f"[Lab 2] Measuring latency over {num_iterations} Read/Write iterations...")
+    
+    try:
+        for i in range(1, num_iterations + 1):
+            op_type = "Write_Speed_Command" if i % 2 == 1 else "Read_SN_Info"
+            
+            t0 = time.perf_counter()
+            if op_type == "Write_Speed_Command":
+                ep_robot.chassis.drive_speed(x=0, y=0, z=0)
+            else:
+                _ = ep_robot.get_sn()
+            t1 = time.perf_counter()
+            
+            latency_ms = (t1 - t0) * 1000.0
+            latencies.append(latency_ms)
+            now = time.time()
+            
+            logger.log_row([i, round(now, 3), op_type, round(latency_ms, 3)])
+            print(f"[Lab 2 | Iteration {i:02d}/{num_iterations}] Op: {op_type:<20} | Latency: {latency_ms:.2f} ms")
+            time.sleep(0.05)
+            
+        avg_lat = sum(latencies) / len(latencies) if latencies else 0
+        min_lat = min(latencies) if latencies else 0
+        max_lat = max(latencies) if latencies else 0
         
-        t = time.time() - start_time
+        print("\n" + "-"*40)
+        print(f"  CONNECTIVITY TEST SUMMARY")
+        print(f"  Average Latency: {avg_lat:.2f} ms")
+        print(f"  Min Latency:     {min_lat:.2f} ms")
+        print(f"  Max Latency:     {max_lat:.2f} ms")
+        print("-" * 40)
+        
+    finally:
+        logger.close()
 
-        with _phase_lock:
-            phase = _current_phase
-        with _sensor_lock:
-            s = dict(_sensor)
 
-        row = [
-            step,
-            round(t, 4),
-            phase,
-            round(s["acc_x"],  4), round(s["acc_y"],  4), round(s["acc_z"],  4),
-            round(s["gyro_x"], 4), round(s["gyro_y"], 4), round(s["gyro_z"], 4),
-            round(s["pos_x"],  4), round(s["pos_y"],  4), round(s["pos_z"],  4),
-            round(s["yaw"],    4), round(s["pitch"],  4), round(s["roll"],   4),
-            round(latency_ms,  2),
-        ]
-
-        logger.log_row(row)
-
-        print(
-            f"[{step:05d}] t={t:7.3f}s | phase={phase:<26s} | "
-            f"pos=({s['pos_x']:+.3f},{s['pos_y']:+.3f}) m | "
-            f"yaw={s['yaw']:+.1f}° | "
-            f"latency={latency_ms:6.1f} ms"
-        )
-
-        step += 1
-        time.sleep(SAMPLE_DT)
 def main():
     config = load_settings()
-    speed  = config["robot_params"]["chassis"]["default_speed_x"]
-    logger = CSVLogger(output_dir="data/raw/run1", prefix="square_path")
-    logger.start(CSV_HEADERS)
-    print("[Main] Connecting to RoboMaster EP...")
+    
+    print("[Main] Connecting to RoboMaster via Wi-Fi Direct...")
     ep_robot = robot.Robot()
-    stop_event = threading.Event()
-    rec_thread = None
-
+    
     try:
         ep_robot.initialize(conn_type="ap")
         print("[Main] Connected! SN:", ep_robot.get_sn())
-        chassis = ep_robot.chassis
-
-        # Subscribe to sensors at 10 Hz
-        chassis.sub_imu(freq=SAMPLE_HZ, callback=_on_imu)
-        chassis.sub_position(freq=SAMPLE_HZ, callback=_on_position)
-        chassis.sub_attitude(freq=SAMPLE_HZ, callback=_on_attitude)
-        time.sleep(0.5)  # Let first subscriptions settle
-
-        # Start recording loop
-        start_time = time.time()
-        set_phase("init")
-        rec_thread = threading.Thread(
-            target=_recording_loop,
-            args=(ep_robot, logger, start_time, stop_event),
-            daemon=True,
-        )
-        rec_thread.start()
-
-        # Execute 2x2 Square Path (always forward facing)
-        side_names = ["north", "east", "south", "west"]
-
-        print("\n[Main] ════════════════════════════════════════")
-        print(f"[Main] Starting 2x2 Square Path + Latency Measurement")
-        print(f"[Main] Side distance = {TILES_PER_SIDE * TILE_SIZE:.2f} m")
-        print(f"[Main] Speed = {speed} m/s | Turn Speed = {TURN_SPEED} deg/s")
-        print("[Main] ════════════════════════════════════════\n")
-
-        for side_idx, side_name in enumerate(side_names):
-            print(f"[Main] ── Side {side_idx + 1}/4 ({side_name.upper()}) ──────────────")
-
-            # Move tile by tile (stop at each tile center)
-            for tile_idx in range(TILES_PER_SIDE):
-                label = f"s{side_idx+1}_{side_name}_t{tile_idx+1}"
-
-                # Move forward 1 tile
-                set_phase(label + "_move")
-                print(f"[Main]   ➜ Moving {MOVE_DIST} m forward...")
-                chassis.move(x=MOVE_DIST, y=0, z=0, xy_speed=speed).wait_for_completed()
-
-                # Stop for 1 second
-                set_phase(label + "_stop")
-                print(f"[Main]   ■ Stopping for {STOP_TIME} s...")
-                time.sleep(STOP_TIME)
-
-            # Turn right 90 degrees to prepare for next side
-            turn_label = f"s{side_idx+1}_{side_name}_turn_right"
-            set_phase(turn_label)
-            print(f"[Main]   ↻ Turning right 90°...")
-            chassis.move(x=0, y=0, z=TURN_DEG, z_speed=TURN_SPEED).wait_for_completed()
-
-        set_phase("complete")
-        print("\n[Main] ✓ Square path completed successfully!")
-
+        
+        run_lab1_api_testing(ep_robot, config)
+        run_lab2_connectivity_test(ep_robot, config)
+        
     except KeyboardInterrupt:
-        print("\n[Main] Program stopped by user.")
+        print("\n[Main] Execution stopped by user.")
     except Exception as e:
         print(f"[Main] Error occurred: {e}")
     finally:
-        # Stop background thread
-        stop_event.set()
-        if rec_thread is not None:
-            rec_thread.join(timeout=2.0)
-
-        # Unsubscribe
+        print("\n[Main] Releasing robot resources...")
         try:
-            ep_robot.chassis.unsub_imu()
-            ep_robot.chassis.unsub_position()
-            ep_robot.chassis.unsub_attitude()
+            ep_robot.camera.stop_video_stream()
         except Exception:
             pass
-
-        logger.close()
-
-        # Generate plots
-        print("\n[Main] Generating plots...")
-        try:
-            from analysis.plot_logs import plot_sensor_data
-            out = plot_sensor_data(logger.filepath)
-            if out:
-                print(f"[Main] Output plots saved to: {out}")
-        except Exception as plot_err:
-            print(f"[Main] Failed to generate plots: {plot_err}")
-
-        # Disconnect from robot
-        print("[Main] Releasing robot resources...")
         try:
             ep_robot.close()
         except Exception:
             pass
         print("[Main] Disconnected cleanly.")
-
 
 if __name__ == "__main__":
     main()

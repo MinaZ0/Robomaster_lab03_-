@@ -11,7 +11,6 @@ def load_settings(config_path="config/settings.yaml"):
     Returns:
         dict: The loaded configuration dictionary.
     """
-    # If config_path is relative, try to resolve it from the workspace root (parent of src)
     if not os.path.isabs(config_path):
         base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         potential_path = os.path.join(base_dir, config_path)

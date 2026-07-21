@@ -1,3 +1,5 @@
+import time
+import pandas as pd
 import os
 import csv
 from datetime import datetime
@@ -6,13 +8,15 @@ class CSVLogger:
     """
     Class to log sensor data (e.g., IMU values, wheel speed) to a CSV file in real-time.
     """
-    def __init__(self, output_dir="data/raw/run1", prefix="log"):
-        self.output_dir = output_dir
-        os.makedirs(self.output_dir, exist_ok=True)
-        
-        # Generate filename with date-time format: prefix_YYYYMMDD_HHMMSS.csv
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        self.filepath = os.path.join(self.output_dir, f"{prefix}_{timestamp}.csv")
+    def __init__(self, output_dir="data/raw", prefix="log", filepath=None):
+        if filepath:
+            self.filepath = filepath
+            os.makedirs(os.path.dirname(os.path.abspath(self.filepath)), exist_ok=True)
+        else:
+            self.output_dir = output_dir
+            os.makedirs(self.output_dir, exist_ok=True)
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            self.filepath = os.path.join(self.output_dir, f"{prefix}_{timestamp}.csv")
         self.file = None
         self.writer = None
 
@@ -31,7 +35,7 @@ class CSVLogger:
         if self.writer:
             try:
                 self.writer.writerow(data)
-                self.file.flush()  # Ensure data is written to disk immediately
+                self.file.flush()
             except Exception as e:
                 print(f"[Logger] Error writing data row: {e}")
 
@@ -46,3 +50,26 @@ class CSVLogger:
             finally:
                 self.file = None
                 self.writer = None
+
+
+data_log = []
+
+def record_data(iteration, latency, current_pos, current_att):
+    data_log.append({
+        "Iteration": iteration,
+        "Timestamp": time.time(),
+        "Latency_sec": latency,
+        "Pos_X": current_pos["x"],
+        "Pos_Y": current_pos["y"],
+        "Pos_Z": current_pos["z"],
+        "Yaw": current_att["yaw"],
+        "Pitch": current_att["pitch"],
+        "Roll": current_att["roll"]
+    })
+    print(f"Iter: {iteration} | Latency: {latency:.4f}s | Pos: {current_pos['x']:.2f}, {current_pos['y']:.2f}")
+
+def save_log():
+    os.makedirs("data/raw", exist_ok=True)
+    df = pd.DataFrame(data_log)
+    df.to_csv("data/raw/robomaster_lab_data.csv", index=False)
+    print("\nSaved: data/raw/robomaster_lab_data.csv")
